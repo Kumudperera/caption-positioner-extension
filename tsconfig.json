@@ -7,12 +7,21 @@
     "declarationMap": true,
     "sourceMap": true,
     "outDir": "./dist",
-    "rootDir": "./packages/engine/src",
+    "rootDir": "./packages",
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    "types": [
+      "node"
+    ]
   },
-  "include": ["packages/engine/src/**/*"],
-  "exclude": ["node_modules", "dist", "packages/engine/tests/**/*"]
+  "include": [
+    "packages/**/src/**/*"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "packages/**/tests/**/*"
+  ]
 }

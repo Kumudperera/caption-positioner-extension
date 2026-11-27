@@ -1,0 +1,7 @@
+[
+  { "text": "Heating", "start": 0.20, "end": 0.65 },
+  { "text": "and", "start": 0.68, "end": 0.95 },
+  { "text": "cooling", "start": 0.98, "end": 1.45 },
+  { "text": "business", "start": 1.48, "end": 1.95 },
+  { "text": "owners", "start": 1.98, "end": 2.50 }
+]

@@ -4,6 +4,6 @@ export default defineConfig({
   test: {
     globals: true,
     environment: "node",
-    include: ["packages/engine/tests/**/*.test.ts"]
+    include: ["packages/**/tests/**/*.test.ts"]
   }
 });

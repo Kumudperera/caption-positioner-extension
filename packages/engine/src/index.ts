@@ -20,6 +20,7 @@ export * from "./segmenter.js";
 export * from "./line-breaker.js";
 export * from "./layout.js";
 export * from "./timing.js";
+export * from "./parser.js";
 
 /**
  * Computes caption layout for a sequence of timed words.

@@ -1,0 +1,235 @@
+/* After Effects CEP Dark Theme styling */
+:root {
+  --bg-color: #1e1e1e;
+  --surface-color: #2a2a2a;
+  --border-color: #3e3e3e;
+  --accent-color: #0e71eb;
+  --accent-hover: #1b82fc;
+  --text-main: #e6e6e6;
+  --text-dim: #999999;
+  --danger-color: #e04848;
+  --danger-hover: #fa5c5c;
+  --success-color: #3bb273;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  user-select: none;
+}
+
+body {
+  background-color: var(--bg-color);
+  color: var(--text-main);
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 10px;
+  overflow-y: auto;
+}
+
+h2 {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: var(--text-main);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.section-panel {
+  background-color: var(--surface-color);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+.section-title {
+  font-size: 11px;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+}
+
+/* File Drop Zone */
+.drop-zone {
+  border: 2px dashed var(--border-color);
+  border-radius: 6px;
+  padding: 14px 10px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  background-color: rgba(255, 255, 255, 0.02);
+}
+
+.drop-zone:hover, .drop-zone.dragover {
+  border-color: var(--accent-color);
+  background-color: rgba(14, 113, 235, 0.08);
+}
+
+.file-info {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--success-color);
+  word-break: break-all;
+}
+
+/* Grid controls */
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 7px;
+}
+
+.row label {
+  color: var(--text-main);
+  flex: 1;
+}
+
+.row input[type="text"],
+.row input[type="number"],
+.row select {
+  background-color: #1a1a1a;
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  border-radius: 4px;
+  padding: 4px 6px;
+  font-size: 11px;
+  width: 110px;
+  outline: none;
+}
+
+.row input[type="text"]:focus,
+.row input[type="number"]:focus,
+.row select:focus {
+  border-color: var(--accent-color);
+}
+
+.row input[type="color"] {
+  background: none;
+  border: 1px solid var(--border-color);
+  width: 32px;
+  height: 24px;
+  padding: 1px;
+  cursor: pointer;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+
+.checkbox-row input {
+  cursor: pointer;
+}
+
+/* Interactive Preview Canvas */
+.preview-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 6px;
+}
+
+canvas#previewCanvas {
+  background-color: #0d0d0d;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  aspect-ratio: 9 / 16;
+}
+
+.preview-controls {
+  width: 100%;
+  max-width: 320px;
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.preview-controls input[type="range"] {
+  flex: 1;
+}
+
+/* Buttons */
+.btn-group {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+button {
+  background-color: var(--accent-color);
+  color: white;
+  border: none;
+  border-radius: 4px;
+  padding: 7px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+  flex: 1;
+}
+
+button:hover {
+  background-color: var(--accent-hover);
+}
+
+button.btn-secondary {
+  background-color: #3c3c3c;
+  color: var(--text-main);
+}
+
+button.btn-secondary:hover {
+  background-color: #4a4a4a;
+}
+
+button.btn-danger {
+  background-color: var(--danger-color);
+}
+
+button.btn-danger:hover {
+  background-color: var(--danger-hover);
+}
+
+/* Status Banner */
+.status-bar {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  display: none;
+}
+
+.status-bar.info {
+  display: block;
+  background-color: rgba(14, 113, 235, 0.15);
+  border: 1px solid var(--accent-color);
+  color: #60a5fa;
+}
+
+.status-bar.error {
+  display: block;
+  background-color: rgba(224, 72, 72, 0.15);
+  border: 1px solid var(--danger-color);
+  color: #fca5a5;
+}
+
+.status-bar.success {
+  display: block;
+  background-color: rgba(59, 178, 115, 0.15);
+  border: 1px solid var(--success-color);
+  color: #86efac;
+}

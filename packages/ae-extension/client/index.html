@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Caption Positioner</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h2>
+    <span>Caption Positioner</span>
+    <span style="font-size: 10px; color: var(--text-dim); font-weight: normal;">v1.0.0</span>
+  </h2>
+
+  <!-- Comp Detection -->
+  <div class="section-panel" style="padding: 6px 10px; margin-bottom: 8px;">
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+      <span style="color: var(--text-dim); font-size: 11px;">Active Comp / Sequence:</span>
+      <span id="compStatus" style="font-weight: 600; color: #60a5fa; font-size: 11px;">Detecting...</span>
+    </div>
+  </div>
+
+  <!-- Transcript File Loading -->
+  <div class="section-panel">
+    <div class="section-title">Transcript Input</div>
+    <div id="dropZone" class="drop-zone">
+      <div>Drop <strong>JSON</strong> or <strong>SRT</strong> transcript here</div>
+      <div style="font-size: 10px; color: var(--text-dim); margin-top: 3px;">or click to browse</div>
+      <input type="file" id="fileInput" accept=".json,.srt" style="display: none;">
+    </div>
+    <div id="fileInfo" class="file-info"></div>
+  </div>
+
+  <!-- Local Whisper.cpp Transcription -->
+  <div class="section-panel">
+    <div class="section-title">Local Audio Transcription (whisper.cpp)</div>
+    <div class="row">
+      <label for="inputAudioFile">Audio/Video:</label>
+      <input type="file" id="inputAudioFile" accept="audio/*,video/*,.mp3,.wav,.m4a,.mp4,.mov" style="font-size: 10px; width: 140px;">
+    </div>
+    <div class="row">
+      <label for="selectWhisperLang">Language:</label>
+      <select id="selectWhisperLang">
+        <option value="auto" selected>Auto-detect</option>
+        <option value="en">English (en)</option>
+        <option value="es">Spanish (es)</option>
+        <option value="fr">French (fr)</option>
+        <option value="de">German (de)</option>
+        <option value="ar">Arabic (ar)</option>
+        <option value="zh">Chinese (zh)</option>
+        <option value="ja">Japanese (ja)</option>
+        <option value="ko">Korean (ko)</option>
+        <option value="pt">Portuguese (pt)</option>
+        <option value="it">Italian (it)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="inputWhisperModel">Model Path:</label>
+      <input type="text" id="inputWhisperModel" value="models/ggml-base.bin" placeholder="path to ggml-*.bin">
+    </div>
+    <div style="margin-top: 6px;">
+      <button id="btnTranscribe" class="btn-secondary" style="width: 100%;">Transcribe Local Audio</button>
+    </div>
+  </div>
+
+  <!-- Typography & Style -->
+  <div class="section-panel">
+    <div class="section-title">Typography & Style</div>
+    <div class="row">
+      <label for="inputFont">Font Family:</label>
+      <input type="text" id="inputFont" value="Arial-BoldMT" placeholder="e.g. Arial-BoldMT">
+    </div>
+    <div class="row">
+      <label for="inputFontSize">Font Size (px):</label>
+      <input type="number" id="inputFontSize" value="65" min="10" max="300">
+    </div>
+    <div class="row">
+      <label for="inputTracking">Tracking:</label>
+      <input type="number" id="inputTracking" value="0" min="-100" max="500">
+    </div>
+    <div class="row">
+      <label for="inputFillColor">Fill Color:</label>
+      <input type="color" id="inputFillColor" value="#FFFFFF">
+    </div>
+    <div class="row">
+      <label for="inputStrokeColor">Stroke Color & Width:</label>
+      <div style="display: flex; gap: 4px; align-items: center;">
+        <input type="color" id="inputStrokeColor" value="#000000">
+        <input type="number" id="inputStrokeWidth" value="4" min="0" max="50" style="width: 60px;">
+      </div>
+    </div>
+  </div>
+
+  <!-- Layout Constraints -->
+  <div class="section-panel">
+    <div class="section-title">Layout & Constraints</div>
+    <div class="row">
+      <label for="inputSafeArea">Safe Area (%):</label>
+      <input type="number" id="inputSafeArea" value="80" min="20" max="95">
+    </div>
+    <div class="row">
+      <label for="inputMaxWords">Max Words / Line:</label>
+      <input type="number" id="inputMaxWords" value="5" min="1" max="20">
+    </div>
+    <div class="row">
+      <label for="inputMaxLines">Max Lines / Caption:</label>
+      <input type="number" id="inputMaxLines" value="2" min="1" max="5">
+    </div>
+    <div class="row">
+      <label for="inputLineHeight">Line Height (x):</label>
+      <input type="number" id="inputLineHeight" value="1.2" step="0.1" min="0.8" max="2.5">
+    </div>
+    <div class="row">
+      <label for="inputWordSpacing">Word Spacing (px):</label>
+      <input type="number" id="inputWordSpacing" value="16" step="2" min="-100" max="200">
+    </div>
+    <div class="row">
+      <label for="selectAnchor">Vertical Anchor:</label>
+      <select id="selectAnchor">
+        <option value="middle" selected>Middle</option>
+        <option value="bottom">Bottom</option>
+        <option value="top">Top</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="inputOffsetPct">Vertical Offset (%):</label>
+      <input type="number" id="inputOffsetPct" value="0" min="-50" max="50">
+    </div>
+    <div class="row">
+      <label for="selectDisplayMode">Display Mode:</label>
+      <select id="selectDisplayMode">
+        <option value="build" selected>Build (Sequential)</option>
+        <option value="highlight">Highlight Active</option>
+        <option value="one-word">One-Word Pop</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="inputPauseBreak">Pause Break (ms):</label>
+      <input type="number" id="inputPauseBreak" value="500" min="100" max="3000">
+    </div>
+    <label class="checkbox-row" style="margin-top: 6px;">
+      <input type="checkbox" id="chkPunctuation" checked>
+      <span>Split captions on punctuation (., !, ?)</span>
+    </label>
+  </div>
+
+  <!-- Animation & Hierarchy Options -->
+  <div class="section-panel">
+    <div class="section-title">Animation & Grouping</div>
+    <label class="checkbox-row">
+      <input type="checkbox" id="chkPopIn" checked>
+      <span>Pop-in scale animation (0% &rarr; 115% &rarr; 100%)</span>
+    </label>
+    <label class="checkbox-row">
+      <input type="checkbox" id="chkPrecomps" checked>
+      <span>Precompose each caption</span>
+    </label>
+  </div>
+
+  <!-- Live Visual Preview -->
+  <div class="section-panel">
+    <div class="section-title">Interactive Live Preview</div>
+    <div class="preview-container">
+      <canvas id="previewCanvas"></canvas>
+      <div class="preview-controls">
+        <input type="range" id="scrubRange" min="0" max="10" step="0.05" value="0">
+        <span id="timeDisplay" style="font-size: 11px; min-width: 42px; text-align: right; color: var(--text-dim);">0.00s</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Action Controls -->
+  <div class="btn-group">
+    <button id="btnGenerate">Generate</button>
+    <button id="btnRegenerate" class="btn-secondary">Regenerate</button>
+    <button id="btnClear" class="btn-danger" style="flex: 0.6;">Clear</button>
+  </div>
+
+  <div id="statusBar" class="status-bar"></div>
+
+  <!-- Scripts -->
+  <script src="CSInterface.js"></script>
+  <script src="engine-bundle.js"></script>
+  <script src="mogrt-builder.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

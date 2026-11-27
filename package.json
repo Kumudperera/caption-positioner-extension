@@ -8,7 +8,9 @@
   "scripts": {
     "build": "tsc",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "transcribe": "node dist/transcriber/src/cli.js",
+    "package": "pnpm run build && tar -a -cf dist/CaptionPositioner-Extension.zip packages/ae-extension install.bat install.ps1 install-mac.sh README.md LICENSE samples"
   },
   "keywords": ["caption", "subtitles", "after-effects", "layout-engine"],
   "author": "",
