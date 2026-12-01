@@ -54,6 +54,18 @@
       });
     }
     result.sort(function (a, b) { return a.start - b.start; });
+    for (var j = 1; j < result.length; j++) {
+      var prev = result[j - 1];
+      var curr = result[j];
+      if (curr.start < prev.end) {
+        if (curr.start - prev.start >= 0.05) {
+          prev.end = curr.start;
+        } else {
+          curr.start = prev.end;
+          if (curr.end <= curr.start) curr.end = curr.start + 0.05;
+        }
+      }
+    }
     return result;
   }
 
@@ -447,6 +459,46 @@
             end: Number(w.end || w.start + 0.1)
           };
         });
+      }
+      if (Array.isArray(parsed.transcription)) {
+        var cppRes = [];
+        var hasLeadingSpace = false;
+        for (var hi = 0; hi < parsed.transcription.length && !hasLeadingSpace; hi++) {
+          var hSeg = parsed.transcription[hi];
+          if (hSeg && Array.isArray(hSeg.tokens)) {
+            for (var hk = 0; hk < hSeg.tokens.length; hk++) {
+              if (/^\s+\S/.test(String(hSeg.tokens[hk].text || ""))) {
+                hasLeadingSpace = true;
+                break;
+              }
+            }
+          }
+        }
+        for (var ti = 0; ti < parsed.transcription.length; ti++) {
+          var segT = parsed.transcription[ti];
+          if (segT && Array.isArray(segT.tokens)) {
+            for (var tk = 0; tk < segT.tokens.length; tk++) {
+              var tok = segT.tokens[tk];
+              var rawTxt = String(tok.text || "");
+              var txt = rawTxt.trim();
+              if (!txt || /^\[.*\]$/.test(txt)) continue;
+              var st = 0, en = 0;
+              if (tok.offsets) {
+                st = Number(tok.offsets.from || 0) / 1000;
+                en = Number(tok.offsets.to || st * 1000 + 100) / 1000;
+              }
+              if (en <= st) en = st + 0.1;
+              if (hasLeadingSpace && !/^\s/.test(rawTxt) && cppRes.length > 0) {
+                var prevW = cppRes[cppRes.length - 1];
+                prevW.text += txt;
+                prevW.end = Math.round(Math.max(prevW.end, en) * 1000) / 1000;
+              } else {
+                cppRes.push({ text: txt, start: Math.round(st * 1000) / 1000, end: Math.round(en * 1000) / 1000 });
+              }
+            }
+          }
+        }
+        if (cppRes.length > 0) return cppRes;
       }
     }
     throw new Error("Unrecognized JSON format. Expected an array of words or Whisper transcript.");

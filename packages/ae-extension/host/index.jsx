@@ -6,6 +6,7 @@
 var CaptionEngineHost = (function () {
   var TAG_MARKER = "[CaptionTool]";
   var TICKS_PER_SECOND = 254016000000;
+  var lastCreatedClipNames = {};
 
   function getHostApp() {
     if (typeof BridgeTalk !== "undefined" && BridgeTalk.appName) {
@@ -189,19 +190,57 @@ var CaptionEngineHost = (function () {
   function clearExistingCaptions() {
     var host = getHostApp();
     if (host === "PPRO") {
+      var removedCount = 0;
       if (app.project && app.project.activeSequence) {
         var seq = app.project.activeSequence;
         for (var t = 0; t < seq.videoTracks.numTracks; t++) {
           var vt = seq.videoTracks[t];
           for (var c = vt.clips.numItems - 1; c >= 0; c--) {
             var clip = vt.clips[c];
-            if (clip.name && (clip.name.indexOf("Caption_") === 0 || clip.name.indexOf("Word_") === 0)) {
-              try { clip.remove(false, false); } catch (e) {}
+            var isOurs = false;
+
+            // 1. Check media path for our generated MOGRTs
+            try {
+              if (clip.projectItem && clip.projectItem.getMediaPath) {
+                var mPath = clip.projectItem.getMediaPath() || "";
+                if (mPath.indexOf("CaptionPositioner_Mogrts_") !== -1) {
+                  isOurs = true;
+                }
+              }
+            } catch (mpErr) {}
+
+            // 2. Check tracked clip names from this session or legacy prefixes
+            if (!isOurs && clip.name) {
+              if (clip.name.indexOf("Caption_") === 0 ||
+                  clip.name.indexOf("Word_") === 0 ||
+                  lastCreatedClipNames[clip.name] === true) {
+                // Only remove if it's an MGT/Graphic clip (never touch user's video footage)
+                try {
+                  if (clip.isMGT && clip.isMGT()) {
+                    isOurs = true;
+                  } else if (clip.components) {
+                    for (var ci = 0; ci < clip.components.numItems; ci++) {
+                      if ((clip.components[ci].displayName || "").toLowerCase() === "text") {
+                        isOurs = true;
+                        break;
+                      }
+                    }
+                  }
+                } catch (mgtChkErr) {}
+              }
+            }
+
+            if (isOurs) {
+              try {
+                clip.remove(false, false);
+                removedCount++;
+              } catch (e) {}
             }
           }
         }
       }
-      return stringify({ success: true, host: "PPRO" });
+      lastCreatedClipNames = {};
+      return stringify({ success: true, host: "PPRO", removedCount: removedCount });
     }
 
     if (!app.project || !app.project.activeItem || !(app.project.activeItem instanceof CompItem)) {
@@ -267,6 +306,9 @@ var CaptionEngineHost = (function () {
     }
 
     var seq = app.project.activeSequence;
+    if (anim && anim.regenerate && !anim.skipClear) {
+      clearExistingCaptions();
+    }
     var mogrtPath = findMogrtPath();
 
     if (!mogrtPath) {
@@ -279,15 +321,19 @@ var CaptionEngineHost = (function () {
     var logFile = null;
     try {
       logFile = new File(Folder.temp.fsName + "/caption_positioner_debug.log");
-      logFile.open("w");
-      logFile.writeln("=== Caption Positioner Premiere Pro Log ===");
-      logFile.writeln("Sequence: " + seq.name + " (" + seq.frameSizeHorizontal + "x" + seq.frameSizeVertical + ")");
-      logFile.writeln("MOGRT Path: " + mogrtPath);
+      logFile.open(anim && anim.appendLog ? "e" : "w");
+      if (anim && anim.appendLog) {
+        logFile.seek(0, 2);
+      } else {
+        logFile.writeln("=== Caption Positioner Premiere Pro Log ===");
+        logFile.writeln("Sequence: " + seq.name + " (" + seq.frameSizeHorizontal + "x" + seq.frameSizeVertical + ")");
+        logFile.writeln("MOGRT Path: " + mogrtPath);
+      }
     } catch (lfErr) {}
 
-    // Find the first track above any existing clips that overlap our caption time range
-    var baseTrack = 0;
-    if (layouts.length > 0) {
+    // Find the first track above any existing clips that overlap our caption time range (or use forcedBaseTrack)
+    var baseTrack = (anim && typeof anim.baseTrack === "number") ? anim.baseTrack : 0;
+    if ((!anim || typeof anim.baseTrack !== "number") && layouts.length > 0) {
       var rangeStart = layouts[0].start;
       var rangeEnd = layouts[layouts.length - 1].end;
       for (var t = 0; t < seq.videoTracks.numTracks; t++) {
@@ -309,7 +355,7 @@ var CaptionEngineHost = (function () {
     }
 
     // Ensure we have enough empty video tracks above baseTrack
-    var maxWords = 5;
+    var maxWords = (anim && typeof anim.forcedMaxWords === "number") ? anim.forcedMaxWords : 5;
     for (var mc = 0; mc < layouts.length; mc++) {
       if (layouts[mc].words && layouts[mc].words.length > maxWords) {
         maxWords = layouts[mc].words.length;
@@ -337,14 +383,24 @@ var CaptionEngineHost = (function () {
     for (var c = 0; c < layouts.length; c++) {
       var caption = layouts[c];
       var words = caption.words || [];
-      var captionEndSec = caption.end;
+      var captionEndSec = (anim && typeof anim.forcedCaptionEnd === "number") ? anim.forcedCaptionEnd : caption.end;
       var availableTracks = Math.max(1, numVideoTracks - baseTrack);
       var topTrack = baseTrack + Math.min(availableTracks, words.length) - 1;
 
       for (var w = 0; w < words.length; w++) {
         var word = words[w];
         var trackIndex = topTrack - (w % availableTracks);
-        if (trackIndex < baseTrack) trackIndex = baseTrack;
+        if (anim && typeof anim.forcedTrackIndex === "number" && !isNaN(anim.forcedTrackIndex)) {
+          trackIndex = Number(anim.forcedTrackIndex);
+        } else if (anim && typeof anim.forcedTrackOffsetFromBase === "number" && !isNaN(anim.forcedTrackOffsetFromBase)) {
+          trackIndex = Number(baseTrack) + Number(anim.forcedTrackOffsetFromBase);
+        } else if (trackIndex < baseTrack) {
+          trackIndex = baseTrack;
+        }
+        if (isNaN(trackIndex) || trackIndex < 0) {
+          if (logFile) logFile.writeln("DEBUG NaN trackIndex: forcedTrackIndex=" + (anim ? anim.forcedTrackIndex : "no-anim") + ", baseTrack=" + baseTrack + ", topTrack=" + topTrack);
+          trackIndex = baseTrack;
+        }
 
         var wordStartSec = Math.max(0, word.visibleStart);
         var timeInTicks = String(Math.round(wordStartSec * TICKS_PER_SECOND));
@@ -352,16 +408,26 @@ var CaptionEngineHost = (function () {
         try {
           var itemMogrtPath = word.mogrtPath ? word.mogrtPath : mogrtPath;
           var trackItem = seq.importMGT(itemMogrtPath, timeInTicks, trackIndex, 0);
+          // Brief yield so Premiere Pro finishes initializing the newly imported MOGRT
+          try { $.sleep(15); } catch (slpErr) {}
 
-          if (trackItem) {
+          if (!trackItem) {
+            if (logFile) logFile.writeln("WARNING: importMGT returned null for word '" + word.text + "' on V" + (trackIndex + 1) + " at " + wordStartSec.toFixed(2) + "s");
+          } else {
             trackItem.name = word.text;
+            lastCreatedClipNames[word.text] = true;
 
             // Trim clip end so all words in the caption end at the exact same time (caption.end)
             try {
-              var targetEndSec = Math.max(wordStartSec + 0.05, word.visibleEnd || captionEndSec);
+              var targetEndSec = Math.max(wordStartSec + 0.1, word.visibleEnd || captionEndSec);
               var endTime = new Time();
               endTime.seconds = targetEndSec;
               trackItem.end = endTime;
+              // Verify trim took effect; retry once if Premiere was still initializing the clip
+              if (trackItem.end && Math.abs(trackItem.end.seconds - targetEndSec) > 0.1) {
+                try { $.sleep(25); } catch (slpErr2) {}
+                trackItem.end = endTime;
+              }
               if (logFile) logFile.writeln("Word '" + word.text + "' track=V" + (trackIndex + 1) + ", start=" + wordStartSec.toFixed(2) + "s, end=" + trackItem.end.seconds.toFixed(2) + "s");
             } catch (endErr) {
               if (logFile) logFile.writeln("End trim error: " + endErr.toString());
@@ -461,6 +527,7 @@ var CaptionEngineHost = (function () {
     return stringify({
       success: true,
       host: "PPRO",
+      baseTrack: baseTrack,
       wordCount: totalWordsCreated,
       captionCount: layouts.length,
       message: "Success! Positioned " + totalWordsCreated + " word clips across video tracks (V" + (baseTrack + 1) + "..V" + Math.min(numVideoTracks, baseTrack + maxWords) + ")!"
@@ -614,10 +681,114 @@ var CaptionEngineHost = (function () {
     }
   }
 
+  /**
+   * Verify all expected MOGRT word clips exist on their target tracks and are properly trimmed/positioned.
+   * Re-imports any clip that Premiere Pro dropped during async loading.
+   */
+  function verifyAndRetryMogrts(expectedListJsonStr) {
+    if (!app.project || !app.project.activeSequence) {
+      return stringify({ success: false, error: "No active sequence found." });
+    }
+
+    var seq = app.project.activeSequence;
+    var expectedList = parseJSON(expectedListJsonStr);
+    var seqW = seq.frameSizeHorizontal || 1920;
+    var seqH = seq.frameSizeVertical || 1080;
+    var retriedCount = 0;
+    var stillMissing = 0;
+
+    for (var i = 0; i < expectedList.length; i++) {
+      var item = expectedList[i];
+      if (item.trackIndex < 0 || item.trackIndex >= seq.videoTracks.numTracks) continue;
+
+      var vt = seq.videoTracks[item.trackIndex];
+      var foundClip = null;
+
+      for (var c = 0; c < vt.clips.numItems; c++) {
+        var clip = vt.clips[c];
+        if (clip.start && Math.abs(clip.start.seconds - item.startSec) < 0.08) {
+          foundClip = clip;
+          break;
+        }
+      }
+
+      if (!foundClip) {
+        // Re-import the missing word clip
+        retriedCount++;
+        var timeInTicks = String(Math.round(item.startSec * TICKS_PER_SECOND));
+        try {
+          var newClip = seq.importMGT(item.mogrtPath, timeInTicks, item.trackIndex, 0);
+          try { $.sleep(50); } catch (sErr) {}
+          if (newClip) {
+            newClip.name = item.text;
+            lastCreatedClipNames[item.text] = true;
+            var endT = new Time();
+            endT.seconds = item.endSec;
+            newClip.end = endT;
+
+            if (newClip.components) {
+              for (var cp = 0; cp < newClip.components.numItems; cp++) {
+                var compObj = newClip.components[cp];
+                var compName = (compObj.displayName || "").toLowerCase();
+                if (compName === "text") {
+                  for (var tp = 0; tp < compObj.properties.numItems; tp++) {
+                    var tParam = compObj.properties[tp];
+                    var tParamName = (tParam.displayName || "").toLowerCase();
+                    if (tParamName === "scale" || tParamName === "horizontal scale") {
+                      try { tParam.setValue(100, true); } catch (e1) {}
+                    } else if (tParamName === "position") {
+                      try { tParam.setValue([0.5, 0.5], true); } catch (e2) {}
+                    }
+                  }
+                } else if (compName === "motion") {
+                  for (var pp = 0; pp < compObj.properties.numItems; pp++) {
+                    var param = compObj.properties[pp];
+                    var paramName = (param.displayName || "").toLowerCase();
+                    if (paramName === "position") {
+                      var curP = null;
+                      try { curP = param.getValue(); } catch (cpe) {}
+                      var tPos = (curP && curP.length >= 2 && curP[0] <= 1.05 && curP[1] <= 1.05)
+                        ? [item.x / seqW, item.y / seqH]
+                        : [item.x, item.y];
+                      try { param.setValue(tPos, true); } catch (pe) {}
+                    } else if (paramName === "scale") {
+                      try { param.setValue((item.scale || 1.0) * 100, true); } catch (se) {}
+                    }
+                  }
+                }
+              }
+            }
+          } else {
+            stillMissing++;
+          }
+        } catch (impErr) {
+          stillMissing++;
+        }
+      } else {
+        // Verify end trim on existing clip
+        if (foundClip.end && Math.abs(foundClip.end.seconds - item.endSec) > 0.1) {
+          try {
+            var fixEnd = new Time();
+            fixEnd.seconds = item.endSec;
+            foundClip.end = fixEnd;
+          } catch (feErr) {}
+        }
+      }
+    }
+
+    return stringify({
+      success: true,
+      verified: expectedList.length,
+      retried: retriedCount,
+      stillMissing: stillMissing
+    });
+  }
+
   return {
     getHostApp: getHostApp,
     getActiveComp: getActiveComp,
     measureWords: measureWords,
+    verifyAndRetryMogrts: verifyAndRetryMogrts,
     buildCaptions: function (captionLayoutsJsonStr, styleConfigJsonStr, animConfigJsonStr) {
       var host = getHostApp();
       var layouts = parseJSON(captionLayoutsJsonStr);

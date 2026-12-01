@@ -14,6 +14,14 @@ export function convertTo16kHzWav(
   outputPath: string,
   ffmpegBinary: string = "ffmpeg"
 ): Promise<void> {
+  let resolvedFfmpeg = ffmpegBinary;
+  if (ffmpegBinary === "ffmpeg") {
+    const localFfmpeg = path.resolve(process.cwd(), "bin/ffmpeg.exe");
+    if (fs.existsSync(localFfmpeg)) {
+      resolvedFfmpeg = localFfmpeg;
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const args = [
       "-y",
@@ -25,7 +33,7 @@ export function convertTo16kHzWav(
       outputPath
     ];
 
-    const proc = spawn(ffmpegBinary, args, { stdio: "ignore" });
+    const proc = spawn(resolvedFfmpeg, args, { stdio: "ignore" });
 
     proc.on("error", (err: Error) => {
       reject(new Error(`Failed to run ffmpeg: ${err.message}. Ensure ffmpeg is installed and on your PATH.`));
@@ -67,11 +75,29 @@ export function parseWhisperCppJson(rawJson: string): WordInput[] {
   if (data && typeof data === "object") {
     const obj = data as Record<string, unknown>;
     if (Array.isArray(obj.transcription)) {
+      // Real whisper.cpp BPE tokens mark new words with a leading space (e.g. " and", " cooling").
+      // If no tokens in the output have leading spaces (e.g. pre-trimmed tokens), treat each token as a word.
+      let hasLeadingSpaceTokens = false;
       for (const seg of obj.transcription as Record<string, unknown>[]) {
         if (Array.isArray(seg.tokens)) {
           for (const tok of seg.tokens as Record<string, unknown>[]) {
-            const rawText = String(tok.text ?? "").trim();
-            if (!rawText) continue;
+            const raw = String(tok.text ?? "");
+            if (/^\s+\S/.test(raw)) {
+              hasLeadingSpaceTokens = true;
+              break;
+            }
+          }
+        }
+        if (hasLeadingSpaceTokens) break;
+      }
+
+      for (const seg of obj.transcription as Record<string, unknown>[]) {
+        if (Array.isArray(seg.tokens)) {
+          for (const tok of seg.tokens as Record<string, unknown>[]) {
+            const rawText = String(tok.text ?? "");
+            const trimmed = rawText.trim();
+            // Skip empty tokens and Whisper internal control/timestamp tokens like [_BEG_], [_TT_684], [BLANK_AUDIO]
+            if (!trimmed || /^\[.*\]$/.test(trimmed)) continue;
 
             let start = 0;
             let end = 0;
@@ -79,7 +105,7 @@ export function parseWhisperCppJson(rawJson: string): WordInput[] {
             if (tok.offsets && typeof tok.offsets === "object") {
               const offsets = tok.offsets as Record<string, unknown>;
               start = Number(offsets.from ?? 0) / 1000;
-              end = Number(offsets.to ?? start + 100) / 1000;
+              end = Number(offsets.to ?? start * 1000 + 100) / 1000;
             } else if (tok.timestamps && typeof tok.timestamps === "object") {
               const ts = tok.timestamps as Record<string, unknown>;
               start = parseTimestampString(String(ts.from ?? "0"));
@@ -88,11 +114,19 @@ export function parseWhisperCppJson(rawJson: string): WordInput[] {
 
             if (end <= start) end = start + 0.1;
 
-            result.push({
-              text: rawText,
-              start: Math.round(start * 1000) / 1000,
-              end: Math.round(end * 1000) / 1000
-            });
+            const startsWithSpace = /^\s/.test(rawText);
+            if (hasLeadingSpaceTokens && !startsWithSpace && result.length > 0) {
+              // BPE continuation token (e.g. "ating" after "He", "'m" after "I", or "." after "owners")
+              const prev = result[result.length - 1];
+              prev.text += trimmed;
+              prev.end = Math.round(Math.max(prev.end, end) * 1000) / 1000;
+            } else {
+              result.push({
+                text: trimmed,
+                start: Math.round(start * 1000) / 1000,
+                end: Math.round(end * 1000) / 1000
+              });
+            }
           }
         } else if (seg.text) {
           // If no tokens, split text and interpolate across segment timestamps
@@ -162,18 +196,28 @@ export async function transcribeAudioFile(options: TranscribeOptions): Promise<T
 
   const outputBase = path.join(tempDir, `whisper_out_${Date.now()}`);
 
+  // Resolve local bin/whisper-cli.exe if default binary is used
+  let resolvedWhisperBin = whisperBinary;
+  if (whisperBinary === "whisper-cli") {
+    const localBin = path.resolve(process.cwd(), "bin/whisper-cli.exe");
+    if (fs.existsSync(localBin)) {
+      resolvedWhisperBin = localBin;
+    }
+  }
+
   // 2. Build whisper.cpp CLI arguments
   const args = [
     "-m", modelPath,
     "-f", wavPath,
-    "-oj",               // output json
+    "-ojf",              // output full json with token timestamps
     "-of", outputBase,   // output filename base
-    "-ml", "1",          // maximum words per token (word level)
+    "-ml", "1",          // one word per segment
+    "-sow",              // split on word boundaries
     "-l", language
   ];
 
   return new Promise<TranscriptionResult>((resolve, reject) => {
-    const proc = spawn(whisperBinary, args);
+    const proc = spawn(resolvedWhisperBin, args);
     let stderr = "";
 
     proc.stderr.on("data", (chunk: Buffer | string) => {

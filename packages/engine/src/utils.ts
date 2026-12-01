@@ -70,5 +70,21 @@ export function sanitizeWords(words: WordInput[]): WordInput[] {
   // Ensure words are sorted by start time
   result.sort((a, b) => a.start - b.start);
 
+  // Prevent overlapping timestamps between consecutive words/captions
+  for (let i = 1; i < result.length; i++) {
+    const prev = result[i - 1];
+    const curr = result[i];
+    if (curr.start < prev.end) {
+      if (curr.start - prev.start >= 0.05) {
+        prev.end = curr.start;
+      } else {
+        curr.start = prev.end;
+        if (curr.end <= curr.start) {
+          curr.end = curr.start + 0.05;
+        }
+      }
+    }
+  }
+
   return result;
 }

@@ -71,6 +71,29 @@ describe("Whisper Transcription Parser", () => {
     expect(words[3].end).toBe(4.0);
   });
 
+  it("Filters Whisper control tokens ([_BEG_], [_TT_684]) and merges BPE subwords", () => {
+    const bpeOutput = JSON.stringify({
+      transcription: [
+        {
+          tokens: [
+            { text: "[_BEG_]", offsets: { from: 0, to: 100 } },
+            { text: " He", offsets: { from: 100, to: 200 } },
+            { text: "ating", offsets: { from: 140, to: 370 } },
+            { text: " owners", offsets: { from: 400, to: 800 } },
+            { text: ".", offsets: { from: 810, to: 850 } },
+            { text: "[_TT_684]", offsets: { from: 850, to: 900 } }
+          ]
+        }
+      ]
+    });
+
+    const words = parseWhisperCppJson(bpeOutput);
+    expect(words).toEqual([
+      { text: "Heating", start: 0.1, end: 0.37 },
+      { text: "owners.", start: 0.4, end: 0.85 }
+    ]);
+  });
+
   it("Throws helpful error on malformed JSON", () => {
     expect(() => parseWhisperCppJson("not valid json")).toThrow("Invalid JSON output from Whisper");
   });

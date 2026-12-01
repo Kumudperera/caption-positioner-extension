@@ -4,7 +4,8 @@ import * as fs from "fs";
 import { transcribeAudioFile } from "./whisper-runner.js";
 
 async function main() {
-  const args = process.argv.slice(2);
+  const rawArgs = process.argv.slice(2);
+  const args = rawArgs[0] === "--" ? rawArgs.slice(1) : rawArgs;
   if (args.length === 0) {
     console.log("Usage: node cli.js <audio-or-video-file> [language] [model-path] [output-json]");
     console.log("Example: node cli.js sample.mp4 en models/ggml-base.bin transcript.json");

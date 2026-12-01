@@ -55,13 +55,45 @@
   var scrubRange = document.getElementById("scrubRange");
   var timeDisplay = document.getElementById("timeDisplay");
 
+  function reloadHostScript(callback) {
+    try {
+      var nodeReq = (typeof window.require !== "undefined")
+        ? window.require
+        : ((typeof cep_node !== "undefined" && cep_node.require) ? cep_node.require : (typeof require !== "undefined" ? require : null));
+      if (nodeReq) {
+        var pathMod = nodeReq("path");
+        var fsMod = nodeReq("fs");
+        var baseDir = (typeof __dirname !== "undefined" && __dirname) ? __dirname : "";
+        if (!baseDir && window.location && window.location.pathname) {
+          var lp = decodeURIComponent(window.location.pathname);
+          if (/^\/[A-Za-z]:/.test(lp)) lp = lp.substring(1);
+          baseDir = pathMod.dirname(lp);
+        }
+        var jsxPath = pathMod.join(baseDir, "host", "index.jsx");
+        if (!fsMod.existsSync(jsxPath)) {
+          jsxPath = pathMod.join(baseDir, "..", "host", "index.jsx");
+        }
+        if (fsMod.existsSync(jsxPath)) {
+          var normalizedJsx = jsxPath.replace(/\\/g, "/");
+          cs.evalScript("$.evalFile(" + JSON.stringify(normalizedJsx) + ")", function () {
+            if (callback) callback();
+          });
+          return;
+        }
+      }
+    } catch (e) { }
+    if (callback) callback();
+  }
+
   /**
    * Initialize UI and fetch active comp info
    */
   function init() {
     setupFileHandlers();
     setupConfigListeners();
-    refreshCompInfo();
+    reloadHostScript(function () {
+      refreshCompInfo();
+    });
 
     // Render initial preview canvas
     renderPreview(0);
@@ -201,14 +233,57 @@
     btnGenerate.addEventListener("click", function () { executeBuild(false); });
     btnRegenerate.addEventListener("click", function () { executeBuild(true); });
     btnClear.addEventListener("click", function () {
+      resetPluginToInitial();
       cs.evalScript("CaptionEngineHost.clearExistingCaptions()", function () {
-        setStatus("Cleared captions from composition.", "info");
+        setStatus("Plugin reset to initial state.", "info");
       });
     });
 
     btnTranscribe.addEventListener("click", function () {
       executeTranscription();
     });
+  }
+
+  function resetPluginToInitial() {
+    rawWords = [];
+    computedLayouts = [];
+
+    if (fileInput) fileInput.value = "";
+    if (inputAudioFile) inputAudioFile.value = "";
+    if (fileInfo) fileInfo.textContent = "";
+
+    if (inputFont) inputFont.value = "Arial-BoldMT";
+    if (inputFontSize) inputFontSize.value = "65";
+    if (inputTracking) inputTracking.value = "0";
+    if (inputFillColor) inputFillColor.value = "#FFFFFF";
+    if (inputStrokeColor) inputStrokeColor.value = "#000000";
+    if (inputStrokeWidth) inputStrokeWidth.value = "4";
+
+    if (inputSafeArea) inputSafeArea.value = "80";
+    if (inputMaxWords) inputMaxWords.value = "5";
+    if (inputMaxLines) inputMaxLines.value = "2";
+    if (inputLineHeight) inputLineHeight.value = "1.2";
+    if (inputWordSpacing) inputWordSpacing.value = "16";
+    if (selectAnchor) selectAnchor.value = "middle";
+    if (inputOffsetPct) inputOffsetPct.value = "0";
+    if (selectDisplayMode) selectDisplayMode.value = "build";
+    if (inputPauseBreak) inputPauseBreak.value = "500";
+    if (chkPunctuation) chkPunctuation.checked = true;
+
+    if (chkPopIn) chkPopIn.checked = true;
+    if (chkPrecomps) chkPrecomps.checked = true;
+
+    if (selectWhisperLang) selectWhisperLang.value = "auto";
+    if (inputWhisperModel) inputWhisperModel.value = "models/ggml-base.bin";
+
+    if (scrubRange) {
+      scrubRange.max = "10";
+      scrubRange.value = "0";
+    }
+    if (timeDisplay) timeDisplay.textContent = "0.00s";
+
+    refreshCompInfo();
+    renderPreview(0);
   }
 
   function executeTranscription() {
@@ -241,56 +316,152 @@
       btnTranscribe.disabled = true;
 
       var lang = selectWhisperLang.value;
-      var model = inputWhisperModel.value.trim() || "models/ggml-base.bin";
+      var rawModelInput = inputWhisperModel.value.trim() || "models/ggml-base.bin";
       var tempDir = os.tmpdir();
       var outputBase = path.join(tempDir, "whisper_cep_" + Date.now());
 
-      var args = [
-        "-m", model,
-        "-f", filePath,
-        "-oj",
-        "-of", outputBase,
-        "-ml", "1",
-        "-l", lang
+      var baseDir = (typeof __dirname !== "undefined" && __dirname) ? __dirname : "";
+      if (!baseDir && typeof window !== "undefined" && window.location && window.location.pathname) {
+        var locPath = decodeURIComponent(window.location.pathname);
+        if (/^\/[A-Za-z]:/.test(locPath)) locPath = locPath.substring(1);
+        baseDir = path.dirname(locPath);
+      }
+      try {
+        if (baseDir && fs.existsSync(baseDir)) {
+          baseDir = fs.realpathSync(baseDir);
+        }
+      } catch (rpErr) { }
+
+      // Resolve model path across repo root, extension folder, and user home
+      var model = rawModelInput;
+      if (!fs.existsSync(model)) {
+        var modelCandidates = [
+          path.join(baseDir, "..", "..", rawModelInput),
+          path.join(baseDir, "..", "..", "..", rawModelInput),
+          path.join(baseDir, "..", rawModelInput),
+          path.join(baseDir, rawModelInput),
+          path.join(os.homedir(), ".caption-positioner", rawModelInput)
+        ];
+        for (var mc = 0; mc < modelCandidates.length; mc++) {
+          if (fs.existsSync(modelCandidates[mc])) {
+            model = modelCandidates[mc];
+            break;
+          }
+        }
+      }
+
+      if (!fs.existsSync(model)) {
+        btnTranscribe.disabled = false;
+        setStatus("Whisper model not found: " + rawModelInput + " (baseDir=" + baseDir + "). Run setup-whisper.ps1 first.", "error");
+        return;
+      }
+
+      // Resolve whisper-cli binary (local bin/ or global PATH)
+      var whisperBin = "whisper-cli";
+      var localWhisperCandidates = [
+        path.join(baseDir, "..", "..", "bin", "whisper-cli.exe"),
+        path.join(baseDir, "..", "..", "..", "bin", "whisper-cli.exe"),
+        path.join(baseDir, "..", "bin", "whisper-cli.exe"),
+        path.join(baseDir, "bin", "whisper-cli.exe"),
+        path.join(os.homedir(), ".caption-positioner", "bin", "whisper-cli.exe")
       ];
-
-      var proc = childProcess.spawn("whisper-cli", args);
-      var stderr = "";
-
-      proc.stderr.on("data", function (chunk) { stderr += chunk.toString(); });
-
-      proc.on("error", function (err) {
-        btnTranscribe.disabled = false;
-        setStatus("Failed to run whisper-cli: " + err.message + ". Check if whisper-cli is installed and in PATH.", "error");
-      });
-
-      proc.on("close", function (code) {
-        btnTranscribe.disabled = false;
-        if (code !== 0) {
-          setStatus("whisper-cli failed (code " + code + "): " + stderr, "error");
-          return;
+      for (var wc = 0; wc < localWhisperCandidates.length; wc++) {
+        if (fs.existsSync(localWhisperCandidates[wc])) {
+          whisperBin = localWhisperCandidates[wc];
+          break;
         }
+      }
 
-        var jsonPath = outputBase + ".json";
-        if (!fs.existsSync(jsonPath)) {
-          setStatus("Expected output JSON not found at: " + jsonPath, "error");
-          return;
+      var runWhisperOnWav = function (wavPath, cleanupWav) {
+        setStatus("Transcribing audio locally with whisper.cpp...", "info");
+        var args = [
+          "-m", model,
+          "-f", wavPath,
+          "-ojf",
+          "-of", outputBase,
+          "-ml", "1",
+          "-sow",
+          "-l", lang
+        ];
+
+        var spawnOpts = (whisperBin !== "whisper-cli") ? { cwd: path.dirname(whisperBin) } : {};
+        var proc = childProcess.spawn(whisperBin, args, spawnOpts);
+        var stderr = "";
+
+        proc.stderr.on("data", function (chunk) { stderr += chunk.toString(); });
+
+        proc.on("error", function (err) {
+          btnTranscribe.disabled = false;
+          if (cleanupWav) { try { fs.unlinkSync(wavPath); } catch (e) { } }
+          setStatus("Failed to run '" + whisperBin + "': " + err.message, "error");
+        });
+
+        proc.on("close", function (code) {
+          btnTranscribe.disabled = false;
+          if (cleanupWav) { try { fs.unlinkSync(wavPath); } catch (e) { } }
+          if (code !== 0) {
+            setStatus("whisper-cli ('" + whisperBin + "') failed (code " + code + "): " + stderr, "error");
+            return;
+          }
+
+          var jsonPath = outputBase + ".json";
+          if (!fs.existsSync(jsonPath)) {
+            setStatus("Expected output JSON not found at: " + jsonPath, "error");
+            return;
+          }
+
+          var jsonContent = fs.readFileSync(jsonPath, "utf-8");
+          rawWords = window.CaptionEngine.parseTranscriptJson(jsonContent);
+
+          try { fs.unlinkSync(jsonPath); } catch (e) { }
+
+          fileInfo.textContent = "Transcribed " + rawWords.length + " words from " + file.name;
+          setStatus("Transcription complete! Loaded " + rawWords.length + " words.", "success");
+
+          if (rawWords.length > 0) {
+            scrubRange.max = rawWords[rawWords.length - 1].end.toFixed(2);
+          }
+
+          updateLayoutAndPreview();
+        });
+      };
+
+      // Convert non-WAV audio/video to 16kHz mono WAV using ffmpeg
+      if (filePath.toLowerCase().endsWith(".wav")) {
+        runWhisperOnWav(filePath, false);
+      } else {
+        setStatus("Extracting 16kHz audio with ffmpeg...", "info");
+        var ffmpegBin = "ffmpeg";
+        var localFfmpegCandidates = [
+          path.join(baseDir, "..", "..", "bin", "ffmpeg.exe"),
+          path.join(baseDir, "..", "..", "..", "bin", "ffmpeg.exe"),
+          path.join(baseDir, "..", "bin", "ffmpeg.exe"),
+          path.join(baseDir, "bin", "ffmpeg.exe")
+        ];
+        for (var fc = 0; fc < localFfmpegCandidates.length; fc++) {
+          if (fs.existsSync(localFfmpegCandidates[fc])) {
+            ffmpegBin = localFfmpegCandidates[fc];
+            break;
+          }
         }
+        var tempWav = path.join(tempDir, "whisper_in_" + Date.now() + ".wav");
+        var ffArgs = ["-y", "-i", filePath, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", tempWav];
+        var ffProc = childProcess.spawn(ffmpegBin, ffArgs);
 
-        var jsonContent = fs.readFileSync(jsonPath, "utf-8");
-        rawWords = window.CaptionEngine.parseTranscriptJson(jsonContent);
+        ffProc.on("error", function (ffErr) {
+          btnTranscribe.disabled = false;
+          setStatus("ffmpeg is required for video/mp3 files: " + ffErr.message, "error");
+        });
 
-        try { fs.unlinkSync(jsonPath); } catch (e) {}
-
-        fileInfo.textContent = "Transcribed " + rawWords.length + " words from " + file.name;
-        setStatus("Transcription complete! Loaded " + rawWords.length + " words.", "success");
-
-        if (rawWords.length > 0) {
-          scrubRange.max = rawWords[rawWords.length - 1].end.toFixed(2);
-        }
-
-        updateLayoutAndPreview();
-      });
+        ffProc.on("close", function (ffCode) {
+          if (ffCode !== 0) {
+            btnTranscribe.disabled = false;
+            setStatus("ffmpeg failed to convert audio (exit code " + ffCode + ").", "error");
+            return;
+          }
+          runWhisperOnWav(tempWav, true);
+        });
+      }
     } catch (e) {
       btnTranscribe.disabled = false;
       setStatus("Transcription error: " + e.message, "error");
@@ -524,7 +695,131 @@
 
       setStatus(isPPro ? "Layout computed. Creating Premiere Pro captions..." : "Layout computed. Creating text layers in AE...", "info");
 
-      // Step 4: Call ExtendScript builder
+      // In Premiere Pro, add one word at a time with a setTimeout wait so Premiere's MOGRT importer never drops clips
+      if (isPPro) {
+        var wordTasks = [];
+        var globalMaxWords = 5;
+        for (var ci = 0; ci < layouts.length; ci++) {
+          if (layouts[ci].words && layouts[ci].words.length > globalMaxWords) {
+            globalMaxWords = layouts[ci].words.length;
+          }
+        }
+
+        for (var capI = 0; capI < layouts.length; capI++) {
+          var capObj = layouts[capI];
+          var capWords = capObj.words || [];
+          for (var wi = 0; wi < capWords.length; wi++) {
+            wordTasks.push({
+              caption: capObj,
+              word: capWords[wi],
+              wordOffsetInCaption: wi,
+              captionWordCount: capWords.length
+            });
+          }
+        }
+
+        if (wordTasks.length === 0) {
+          setStatus("No words to generate.", "error");
+          return;
+        }
+
+        var totalWordsBuilt = 0;
+        var sharedBaseTrack = null;
+        var expectedClips = [];
+
+        var runVerifyPass = function (attempt) {
+          setStatus("Verifying all " + expectedClips.length + " clips on timeline (pass " + attempt + ")...", "info");
+          var verifyScript = "CaptionEngineHost.verifyAndRetryMogrts(" + JSON.stringify(JSON.stringify(expectedClips)) + ")";
+          cs.evalScript(verifyScript, function (vStr) {
+            try {
+              var vRes = JSON.parse(vStr);
+              if (vRes.success && (vRes.retried > 0 || vRes.stillMissing > 0) && attempt < 3) {
+                setTimeout(function () { runVerifyPass(attempt + 1); }, 300);
+              } else {
+                var finalMsg = "Success! Placed & verified " + expectedClips.length + " editable word clips across " + layouts.length + " captions!";
+                if (vRes.retried > 0) finalMsg += " (Recovered " + vRes.retried + " clip(s).)";
+                setStatus(finalMsg, "success");
+              }
+            } catch (ve) {
+              setStatus("Placed " + totalWordsBuilt + " editable word clips.", "success");
+            }
+          });
+        };
+
+        var sendNextWord = function (taskIdx) {
+          if (taskIdx >= wordTasks.length) {
+            setTimeout(function () { runVerifyPass(1); }, 250);
+            return;
+          }
+
+          var task = wordTasks[taskIdx];
+          setStatus("Adding word " + (taskIdx + 1) + " of " + wordTasks.length + ": \"" + task.word.text + "\"...", "info");
+
+          var batchAnim = Object.assign({}, animConfig, {
+            skipClear: taskIdx > 0,
+            appendLog: taskIdx > 0,
+            forcedCaptionEnd: task.caption.end,
+            forcedMaxWords: globalMaxWords
+          });
+
+          var resolvedTrackIdx = null;
+          if (sharedBaseTrack !== null) {
+            batchAnim.baseTrack = sharedBaseTrack;
+            var topTrk = sharedBaseTrack + task.captionWordCount - 1;
+            var targetTrk = topTrk - task.wordOffsetInCaption;
+            if (targetTrk < sharedBaseTrack) targetTrk = sharedBaseTrack;
+            batchAnim.forcedTrackIndex = targetTrk;
+            resolvedTrackIdx = targetTrk;
+          } else {
+            batchAnim.forcedTrackOffsetFromBase = (task.captionWordCount - 1) - task.wordOffsetInCaption;
+          }
+
+          var singleCaptionPayload = [{
+            captionIndex: task.caption.captionIndex,
+            start: taskIdx === 0 ? layouts[0].start : task.caption.start,
+            end: taskIdx === 0 ? layouts[layouts.length - 1].end : task.caption.end,
+            words: [task.word]
+          }];
+
+          var singleScript = "CaptionEngineHost.buildCaptions(" +
+            JSON.stringify(JSON.stringify(singleCaptionPayload)) + ", " +
+            JSON.stringify(JSON.stringify(styleConfig)) + ", " +
+            JSON.stringify(JSON.stringify(batchAnim)) + ")";
+
+          cs.evalScript(singleScript, function (resStr) {
+            try {
+              var bRes = JSON.parse(resStr);
+              if (bRes.success) {
+                totalWordsBuilt += (bRes.wordCount || 0);
+                if (sharedBaseTrack === null && typeof bRes.baseTrack === "number") {
+                  sharedBaseTrack = bRes.baseTrack;
+                  resolvedTrackIdx = sharedBaseTrack + batchAnim.forcedTrackOffsetFromBase;
+                }
+                expectedClips.push({
+                  text: task.word.text,
+                  mogrtPath: task.word.mogrtPath,
+                  trackIndex: resolvedTrackIdx,
+                  startSec: Math.max(0, task.word.visibleStart),
+                  endSec: Math.max(Math.max(0, task.word.visibleStart) + 0.1, task.word.visibleEnd || task.caption.end),
+                  x: task.word.x,
+                  y: task.word.y,
+                  scale: task.word.scale || 1.0
+                });
+                setTimeout(function () { sendNextWord(taskIdx + 1); }, 100);
+              } else {
+                setStatus("Build Error on word \"" + task.word.text + "\": " + bRes.error, "error");
+              }
+            } catch (err) {
+              setStatus("Error in build response: " + err.message, "error");
+            }
+          });
+        };
+
+        sendNextWord(0);
+        return;
+      }
+
+      // Step 4: Call ExtendScript builder (single batch for AE or 1-caption PPro)
       var buildScript = "CaptionEngineHost.buildCaptions(" +
         JSON.stringify(JSON.stringify(layouts)) + ", " +
         JSON.stringify(JSON.stringify(styleConfig)) + ", " +
